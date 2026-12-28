@@ -82,6 +82,8 @@ def fetch(url, digest, name, local=None):
         os.replace(tmp, path)
     got = sha256(path)
     if got != digest:
+        if not local:
+            os.unlink(path)
         sys.exit(f"{path}: sha256 {got} != pinned {digest}")
     return path
 

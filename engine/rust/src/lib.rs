@@ -285,6 +285,8 @@ pub unsafe extern "C" fn encode_3mf_part(vp: *const f32, nv: usize, tp: *const u
     if result.is_null() {return 1;}
     let result=slice::from_raw_parts_mut(result,4);result.fill(0);
     if (nv>0 && vp.is_null()) || (nt>0 && tp.is_null()) {return 1;}
+    if (nv>0 && (nv.checked_mul(std::mem::size_of::<f32>()).map_or(true,|b|b>isize::MAX as usize) || (vp as usize)%std::mem::align_of::<f32>()!=0))
+        || (nt>0 && (nt.checked_mul(std::mem::size_of::<u32>()).map_or(true,|b|b>isize::MAX as usize) || (tp as usize)%std::mem::align_of::<u32>()!=0)) {return 2;}
     let (k,n)=(k as usize,parts as usize);
     if (n!=1 && n!=three_mf::PARTS) || k>=n || level>10 || nv%3!=0 || nt%3!=0 || (n>1 && ((k<4 && nt>0) || (k>=4 && nv>0))) || !min_z.is_finite() {return 2;}
     let v=if nv>0 {slice::from_raw_parts(vp,nv)} else {&[]};let t=if nt>0 {slice::from_raw_parts(tp,nt)} else {&[]};

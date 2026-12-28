@@ -3,7 +3,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const MAX_BYTES = 50 * 1024 * 1024;
 const allowedExtensions = new Set(['.3mf', '.stl', '.tcad', '.avprefab', '.json']);
-const exportExtensions = new Set([...allowedExtensions, '.3mf']);
+const exportExtensions = new Set(allowedExtensions);
 
 function exportPayload(value) {
   if (!value || typeof value.name !== 'string' || value.name.length > 160 || !value.name.length || path.basename(value.name) !== value.name || /[\x00-\x1f/\\]/.test(value.name)) throw Error('Invalid export filename.');
@@ -56,6 +56,7 @@ function spillStore(dir) {
     async put(id, bytes) {
       if (!ArrayBuffer.isView(bytes) || bytes.byteLength > SPILL_MAX) throw Error('Invalid spill data.');
       await fs.mkdir(dir, {recursive: true, mode: 0o700});
+      if (process.platform !== 'win32') await fs.chmod(dir, 0o700);
       const target = file(id), temporary = target + '.' + randomUUID() + '.tmp';
       try { await fs.writeFile(temporary, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {flag: 'wx'}); await fs.rename(temporary, target); }
       finally { await fs.unlink(temporary).catch(() => {}); }

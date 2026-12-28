@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     // served immutable so V8 can keep their compiled code. Missing or false keeps LOAD_NO_CACHE and plain responses.
     private boolean parallelInit=false;private String assetVersion=null;
     private void readStartupFlags(){try(InputStream in=getAssets().open("perf-flags.json")){ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=in.read(b))>0)out.write(b,0,n);
-        JSONObject flags=new JSONObject(out.toString("UTF-8"));parallelInit=flags.optBoolean("PARALLEL_INIT",false);assetVersion=flags.optString("version",null);}catch(Exception e){parallelInit=false;}}
+        JSONObject flags=new JSONObject(out.toString("UTF-8"));parallelInit=flags.optBoolean("PARALLEL_INIT",false);assetVersion=flags.optString("version",null);}catch(Exception e){Log.w("AvalonExport","Could not read perf-flags.json",e);parallelInit=false;}}
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(Color.rgb(16,25,31));
@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
             return insets.consumeSystemWindowInsets();
         });root.requestApplyInsets();
         readStartupFlags();
-        if(state!=null&&state.getString("pending")!=null){File pending=new File(getCacheDir(),state.getString("pending"));if(pending.isFile()){stagingFile=pending;outputName=state.getString("name");outputMime=state.getString("mime");awaitingSave=state.getBoolean("awaiting");}}
+        if(state!=null&&state.getString("pending")!=null){File pending=new File(getCacheDir(),new File(state.getString("pending")).getName());if(pending.isFile()){stagingFile=pending;outputName=state.getString("name");outputMime=state.getString("mime");awaitingSave=state.getBoolean("awaiting");}}
         createWebView();
     }
     private void createWebView(){
@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void openFile(){runOnUiThread(()->{try{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,OPEN);}catch(Exception e){notice("The Android file picker could not open.",true);}});}
     }
-    private synchronized void closeStage(){if(stagingStream!=null)try{stagingStream.close();}catch(Exception ignored){}stagingStream=null;if(stagingFile!=null)stagingFile.delete();stagingFile=null;}
+    private synchronized void closeStage(){if(stagingStream!=null)try{stagingStream.close();}catch(IOException e){Log.w("AvalonExport","Could not close staging stream",e);}stagingStream=null;if(stagingFile!=null)stagingFile.delete();stagingFile=null;}
     private void saved(String json){Log.i("AvalonExport","[Avalon export native] "+json);runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript("window.nativeSaved&&window.nativeSaved("+json+")",null);});}
     private void notice(String message,boolean error){runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript("window.nativeNotice&&window.nativeNotice("+JSONObject.quote(message)+","+error+")",null);});}
     @Override protected void onActivityResult(int request,int result,Intent data){
