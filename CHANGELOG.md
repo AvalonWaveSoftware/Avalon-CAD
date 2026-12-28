@@ -4,6 +4,18 @@ All notable changes to AvalonCad are recorded here. The format is based on [Keep
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-27
+
+Security and standards hardening release across the web client, Electron desktop wrapper, Android host, Python assembly layer, Rust/WASM mesh engine, and build tooling (PR #2).
+
+### Security
+- **Web (`web/`):** Escaped target option `id` in `snapMenu()` (`CWE-79`); enforced 50 MB import cap in `importData()` and unsized `nativeImportChunk` fallback (`CWE-400`); capped object `id` length (`<= 100`) and enforced `depth <= 16` across `validateProject`, `cloneSharing`, `hasMesh`, and `keepMesh` (`CWE-20`, `CWE-400`, `CWE-674`); guarded `android-worker.mjs` `receive()` against non-object `event.data`.
+- **Desktop (`desktop/`):** Moved undo-history spill directory out of shared temp into private `userData/history-spill` with `0o700` permissions (`CWE-377`, `CWE-59`); gated `--smoke-test` and `AVALON_WEB_DIR` on `!app.isPackaged`; added `Content-Security-Policy` headers on `app://` responses with `frame-ancestors 'none'` (and `'unsafe-eval'` scoped strictly to `worker.js` and `worker-sidecar.js` for Emscripten embind); replaced unbounded `handle.readFile()` with a 64 KB bounded loop capped at `MAX_BYTES + 1` (`CWE-400`).
+- **Android (`app/`, `build-apk.sh`):** Unified export staging state locking on `MainActivity.this` (including `onDestroy()`); bounded Base64 input length and decoded size before writing in `appendFile` (`CWE-400`); null-guarded and length-capped `beginFile` filenames; stripped `\r`/`\n` in `Bridge.log()` (`CWE-117`); sanitized restored `pending` cache filename via `File.getName()`; asserted `re.subn` removes exactly 1 `TEST_RENDERER_CRASH_HOOK` block in release builds; passed keystore passwords via `-storepass:env` / `-keypass:env`.
+- **Python (`engine/python/model_jobs.py`):** Validated `tolerance` (finite, `(0, 100]`, non-bool), rejected empty/`>100` `obj.id` and bool coordinates, made `dispose_all()` resilient to per-handle exceptions, and redacted unexpected non-`ValueError` error messages (`CWE-20`, `CWE-209`).
+- **Rust / WASM (`engine/rust/`, `app/assets/mesh-core.wasm`):** Fixed BVH node/child/leaf slice bounds, `MAX_DEPTH = 64`, `best.is_nan()`, `fits_isize`, and alignment checks in `measure.rs` (`CWE-125`, `CWE-674`); added checked arithmetic and alignment guards across `prepare_mesh`, `encode_stl`, `encode_3mf_part` (with 64 MiB per-part limit), and `three_mf.rs` (`CWE-190`, `CWE-400`); normalized thread phase offset `p[7].rem_euclid(p[2])` and removed non-test `.unwrap()` calls. Rebuilt `mesh-core.wasm` with Rust `1.90.0` (`117,061` bytes, 24/24 unit tests passing).
+- **Tooling (`tools/`, `desktop/build-rpm.sh`):** Passed remote `sh -c` paths via positional arguments in `tools/waydroid-measure.sh` (`CWE-78`); replaced `ls $PATTERN | head -1` with a safe bash array in `desktop/build-rpm.sh`; removed unverified downloads on SHA-256 mismatch in `tools/glyphs/extract.py`.
+
 ## [3.0.0] - 2026-10-28
 
 AvalonCad 3.0 adds mesh import (STL and 3MF), 3MF export, rotate handles, mirror, groups, hollow (shell) objects, a measure tool, chamfers, inch units, keyboard shortcuts, a job bar with Cancel, and a set of Android memory and recovery fixes. **On Android, 3.0 is a new app: it has a new app ID and a new signing key, so it installs next to 2.7.x and does not update it** (see Compatibility).
