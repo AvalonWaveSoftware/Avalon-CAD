@@ -32,14 +32,15 @@ fn build(p:&[f64])->Result<Mesh,i32>{
  let n=((PI/(1.0-(p[8]/max_radius).min(1.0)).acos()).ceil() as usize).max(48);
  let n=((n+7)/8*8).min(512);
  let knots=if p[0]==0.0{[1.0/16.0,5.0/12.0,7.0/12.0,15.0/16.0]}else{[1.0/16.0,3.0/8.0,5.0/8.0,15.0/16.0]};
+ let phase=p[7].rem_euclid(p[2]);
  let mut angles=(0..n).map(|i|i as f64/n as f64).collect::<Vec<_>>();
  // Preserve the profile corners where the helix crosses either flat end.
  // This avoids rounding away a partially clipped crest at the end of a part.
  for end in [0.0,p[3]] {for knot in knots {
-  let a=(p[6]*((end+p[7])/p[2]-knot)).rem_euclid(1.0);
+  let a=(p[6]*((end+phase)/p[2]-knot)).rem_euclid(1.0);
   angles.push(if a>1.0-1e-7 {0.0}else{a});
  }}
- angles.sort_by(|a,b|a.partial_cmp(b).unwrap());angles.dedup_by(|a,b|(*a-*b).abs()<1e-7);
+ angles.sort_by(|a,b|a.total_cmp(b));angles.dedup_by(|a,b|(*a-*b).abs()<1e-7);
  let n=angles.len();
  if (turns.ceil() as usize+2)*n*8>800_000{return Err(3);}
  let mut v=Vec::new();let mut t=Vec::new();let mut columns=Vec::with_capacity(n);
@@ -48,7 +49,7 @@ fn build(p:&[f64])->Result<Mesh,i32>{
   let theta=angles[i]*2.0*PI;
   let bottom=vertex(&mut v,radius(0.0,theta,p),theta,-p[3]/2.0);
   let mut col=vec![Sample{id:bottom,knot:i64::MIN}];
-  let shift=p[6]*angles[i]-p[7]/p[2];
+  let shift=p[6]*angles[i]-phase/p[2];
   let first=((-shift).floor() as i64-1)*4;let last=((turns-shift).ceil() as i64+1)*4;
   for k in first..=last {
    let z=p[2]*(k.div_euclid(4) as f64+knots[k.rem_euclid(4) as usize]+shift);
@@ -85,7 +86,7 @@ fn build(p:&[f64])->Result<Mesh,i32>{
   if let Some(c)=bottom_center{triangle(&mut t,c,b,a,false);}else{triangle(&mut t,outer_bottom[i],b,outer_bottom[j],false);triangle(&mut t,outer_bottom[i],a,b,false);}
  }
  let bottom_end=t.len() as u32;
- for i in 0..n {let j=(i+1)%n;let a=columns[i].last().unwrap().id;let b=columns[j].last().unwrap().id;
+ for i in 0..n {let j=(i+1)%n;let (Some(la),Some(lb))=(columns[i].last(),columns[j].last()) else {return Err(2);};let a=la.id;let b=lb.id;
   if let Some(c)=top_center{triangle(&mut t,c,a,b,false);}else{triangle(&mut t,outer_top[i],outer_top[j],b,false);triangle(&mut t,outer_top[i],b,a,false);}
  }
  let info=[v.len() as u32,t.len() as u32,outer_end,side_end,bottom_end,t.len() as u32];

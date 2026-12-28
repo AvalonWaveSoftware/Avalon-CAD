@@ -185,7 +185,7 @@ impl Part<'_> {
         let (out, limit) = (&mut *self.out, self.limit);
         let mut over = false;
         let (status, used) = compress_to_output(&mut self.deflate, data, flush, |bytes| {
-            if out.len() + bytes.len() > limit { over = true; return false; }
+            if out.len().checked_add(bytes.len()).map_or(true, |n| n > limit) { over = true; return false; }
             out.extend_from_slice(bytes);
             true
         });
@@ -213,7 +213,7 @@ fn entry(out: &mut Vec<u8>, name: &'static [u8], body: &mut Body) -> Result<Entr
     out.extend_from_slice(name);
     let start = out.len();
     let (crc, size, gap) = body(out)?;
-    let compressed = out.len() - start + gap;
+    let compressed = (out.len() - start).checked_add(gap).ok_or(TOO_LARGE)?;
     if size > u32::MAX as u64 - 1 || compressed as u64 > u32::MAX as u64 - 1 { return Err(TOO_LARGE); }
     out[offset + 14..offset + 18].copy_from_slice(&crc.to_le_bytes());
     out[offset + 18..offset + 22].copy_from_slice(&(compressed as u32).to_le_bytes());
@@ -282,9 +282,12 @@ pub fn text_stream(v: &[f32], t: &[u32], min_z: f64, prefix: &[u8], suffix: &[u8
         w.bytes(prefix);
         for point in v.chunks_exact(3) {
             if !flush(chunk, &mut w, sink, false) { return Ok(()); }
-            w.bytes(b"<vertex x=\""); if !w.f32(coordinate(point[0], 0, min_z)) { return Err(BROKEN); }
-            w.bytes(b"\" y=\""); if !w.f32(coordinate(point[1], 1, min_z)) { return Err(BROKEN); }
-            w.bytes(b"\" z=\""); if !w.f32(coordinate(point[2], 2, min_z)) { return Err(BROKEN); }
+            let cx = coordinate(point[0], 0, min_z);
+            let cy = coordinate(point[1], 1, min_z);
+            let cz = coordinate(point[2], 2, min_z);
+            w.bytes(b"<vertex x=\""); if !cx.is_finite() || !w.f32(cx) { return Err(BROKEN); }
+            w.bytes(b"\" y=\""); if !cy.is_finite() || !w.f32(cy) { return Err(BROKEN); }
+            w.bytes(b"\" z=\""); if !cz.is_finite() || !w.f32(cz) { return Err(BROKEN); }
             w.bytes(b"\"/>\n");
         }
         for f in t.chunks_exact(3) {
@@ -353,7 +356,7 @@ fn package(level: u8, limit: usize, reserve: usize, body: &mut Body) -> Result<(
     entries.push(entry(&mut out, b"_rels/.rels", &mut |o| small(o, RELS, level, limit).map(|(c, n)| (c, n, 0)))?);
     entries.push(entry(&mut out, b"3D/3dmodel.model", body)?);
     let (split, gap) = (out.len(), entries[2].gap);
-    let directory = out.len() + gap;
+    let directory = out.len().checked_add(gap).ok_or(TOO_LARGE)?;
     for e in &entries {
         le32(&mut out, 0x0201_4b50); le16(&mut out, 20); le16(&mut out, 20); le16(&mut out, 0); le16(&mut out, 8);
         le16(&mut out, DOS_TIME); le16(&mut out, DOS_DATE); le32(&mut out, e.crc); le32(&mut out, e.compressed); le32(&mut out, e.size);
@@ -361,11 +364,11 @@ fn package(level: u8, limit: usize, reserve: usize, body: &mut Body) -> Result<(
         le32(&mut out, 0); le32(&mut out, e.offset as u32);
         out.extend_from_slice(e.name);
     }
-    let directory_size = out.len() + gap - directory;
+    let directory_size = out.len().checked_add(gap).and_then(|n| n.checked_sub(directory)).ok_or(TOO_LARGE)?;
     le32(&mut out, 0x0605_4b50); le16(&mut out, 0); le16(&mut out, 0);
     le16(&mut out, entries.len() as u16); le16(&mut out, entries.len() as u16);
     le32(&mut out, directory_size as u32); le32(&mut out, directory as u32); le16(&mut out, 0);
-    if out.len() + gap > limit { return Err(TOO_LARGE); }
+    if out.len().checked_add(gap).map_or(true, |n| n > limit) { return Err(TOO_LARGE); }
     Ok((out, split))
 }
 
@@ -378,7 +381,7 @@ pub fn encode(v: &[f32], t: &[u32], ground: bool, level: u8, limit: usize) -> Re
     let (points, tris) = (v.len() / 3, t.len() / 3);
     // The package is about 0.28x the binary STL (50 B per triangle) on typical meshes; reserve a bit more than that
     // so the output buffer normally never reallocates (a doubling would briefly need 3x its size).
-    package(level, limit, tris * 16 + 4096, &mut |out| {
+    package(level, limit, tris.saturating_mul(16).saturating_add(4096).min(limit), &mut |out| {
         let (mut crc, mut size, n) = (0u32, 0u64, parts_for(tris));
         for k in 0..n {
             let ((va, vb), (ta, tb)) = part_range(points, tris, k, n);

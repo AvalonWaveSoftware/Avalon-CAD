@@ -162,5 +162,5 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){web.evaluateJavascript("window.handleBack?window.handleBack():false",result->{if(!"true".equals(result))super.onBackPressed();});}
     @Override protected void onPause(){super.onPause();web.onPause();}
     @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}
-    @Override protected void onDestroy(){files.shutdown();if(!awaitingSave)closeStage();web.removeJavascriptInterface("Android");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){files.shutdown();synchronized(MainActivity.this){if(!awaitingSave)closeStage();}web.removeJavascriptInterface("Android");web.destroy();super.onDestroy();}
 }

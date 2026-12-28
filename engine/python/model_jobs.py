@@ -9,27 +9,45 @@ from pyodide.ffi import to_js
 import avalon_native as native
 
 TYPES = {"box", "rounded", "cylinder", "cone", "sphere", "tube", "threadrod", "threadtube", "polygon", "mesh", "joined", "wedge", "pyramid", "prefab", "torus", "triprism", "tetrahedron", "octahedron", "decahedron", "dodecahedron", "icosahedron", "glyph"}
+MAX_TOLERANCE = 100.0
 
 def field(obj, name, default=None):
     value = getattr(obj, name, default)
     return default if value is None else value
+
+def is_finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+def validate_tolerance(tolerance):
+    if not is_finite_number(tolerance) or tolerance <= 0 or tolerance > MAX_TOLERANCE:
+        raise ValueError("Invalid curve tolerance.")
+
+def dispose_all(owned):
+    for solid in owned:
+        try:
+            native.dispose(solid)
+        except Exception:
+            # Continue disposing remaining handles so one failure does not leak the rest.
+            pass
 
 def validate_objects(objects):
     if len(objects) > 100:
         raise ValueError("Maximum 100 objects per project.")
     ids = set()
     for obj in objects:
-        if field(obj, "type") not in TYPES or not isinstance(field(obj, "id"), str) or obj.id in ids:
+        obj_id = field(obj, "id")
+        if field(obj, "type") not in TYPES or not isinstance(obj_id, str) or not (0 < len(obj_id) <= 100) or obj_id in ids:
             raise ValueError("Project contains an invalid object.")
-        ids.add(obj.id)
+        ids.add(obj_id)
         for key in ("position", "rotation"):
             values = field(obj, key)
-            if values is None or len(values) != 3 or any(not math.isfinite(v) or abs(v) > 10000 for v in values):
+            if values is None or len(values) != 3 or any(not is_finite_number(v) or abs(v) > 10000 for v in values):
                 raise ValueError("Invalid object coordinates.")
 
 def build_model(project, tolerance, individual=False):
     if field(project, "format") != "tristancad" or field(project, "version") not in (2, 3):
         raise ValueError("This is not a supported AvalonCad project.")
+    validate_tolerance(tolerance)
     validate_objects(project.objects)
     native.validate_layers(project)
     owned, parts, solids, cuts, adjustments = [], [], [], [], []
@@ -84,13 +102,13 @@ def build_model(project, tolerance, individual=False):
         model.floorAdjustments = to_js(adjustments)
         return model
     finally:
-        for solid in owned:
-            native.dispose(solid)
+        dispose_all(owned)
 
 def evaluate_boolean(job):
     # Merge (union) only. Per-primitive cutouts subtract on their own layer.
     objects, operation = job.objects, job.operation
     tolerance = field(job, "tolerance", .03)
+    validate_tolerance(tolerance)
     cutouts = field(job, "cutouts", [])
     if operation != "add":
         raise ValueError("Only Merge is supported.")
@@ -118,8 +136,7 @@ def evaluate_boolean(job):
             raise ValueError("The selected shapes have no material remaining.")
         return native.boolean_result(result, 0, 0)
     finally:
-        for solid in owned:
-            native.dispose(solid)
+        dispose_all(owned)
 
 def process_job(job):
     """Return JS objects and typed buffers directly; never serialize mesh arrays."""
@@ -137,8 +154,10 @@ def process_job(job):
             model = build_model(job.project, field(job, "tolerance", .15), kind == "preview")
             result = native.finish_result(model, kind, field(job, "ground", True), field(job, "format", "stl"))
         return native.response(result, field(job, "id"), kind)
-    except Exception as error:
+    except ValueError as error:
         return native.error_response(field(job, "id"), str(error))
+    except Exception:
+        return native.error_response(field(job, "id"), "Geometry command failed.")
 
 def runtime_info():
     return native.runtime_info(sys.version.split()[0])
