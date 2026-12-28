@@ -40,6 +40,8 @@ TARGET="${TARGET:-rpm}"
 npx electron-builder --linux "$TARGET" --x64 --publish never
 mkdir -p "$ROOT/../deliverables"
 case "$TARGET" in rpm) PATTERN="dist/*.rpm";; pacman) PATTERN="dist/*.pkg.tar.zst";; *) PATTERN="dist/*.$TARGET";; esac
-OUT=$(ls $PATTERN | head -1)
+OUT_FILES=( $PATTERN )
+[ -f "${OUT_FILES[0]:-}" ] || { echo "No built package matched $PATTERN" >&2; exit 1; }
+OUT="${OUT_FILES[0]}"
 cp "$OUT" "$ROOT/../deliverables/"
 echo "Package ready: $ROOT/../deliverables/$(basename "$OUT")"

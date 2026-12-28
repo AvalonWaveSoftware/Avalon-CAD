@@ -18,14 +18,15 @@ const meshPassed=new WeakMap();
 // WS11: validateProject(snapshot, true) validates an Undo snapshot (web/history.mjs: a frozen JSON tree). The copy is
 // what structuredClone gives for a JSON tree, except that frozen number arrays of 256+ entries (imported meshes) stay
 // shared: they cannot change, and every other array/object is a fresh mutable copy.
-export function cloneSharing(v){if(v===null||typeof v!=='object')return v;if(Array.isArray(v))return v.length>=256&&Object.isFrozen(v)&&typeof v[0]==='number'?v:v.map(cloneSharing);const o={};for(const k of Object.keys(v))o[k]=cloneSharing(v[k]);return o;}
+export function cloneSharing(v,depth=0){if(depth>16)throw Error('Project nesting exceeds maximum depth.');if(v===null||typeof v!=='object')return v;if(Array.isArray(v))return v.length>=256&&Object.isFrozen(v)&&typeof v[0]==='number'?v:v.map(x=>cloneSharing(x,depth+1));const o={};for(const k of Object.keys(v))o[k]=cloneSharing(v[k],depth+1);return o;}
 // limits-3.0 rev6 (Waydroid QA D1): imported mesh arrays are never written after the import (nothing assigns into them), so a
 // copy of a project or object that holds one may share them instead of duplicating 40-50 MB of numbers per copy. cloneLean
 // is structuredClone for everything else; with no mesh in the tree it is structuredClone exactly.
-const hasMesh=o=>o?.type==='mesh'||(Array.isArray(o?.params?.children)&&o.params.children.some(hasMesh));
-function keepMesh(v,inMesh){if(v===null||typeof v!=='object')return v;if(Array.isArray(v))return inMesh&&v.length>=256&&typeof v[0]==='number'?v:v.map(x=>keepMesh(x,false));const o={};for(const k of Object.keys(v))o[k]=keepMesh(v[k],inMesh||k==='mesh');return o;}
-export const cloneLean=v=>(Array.isArray(v?.objects)?v.objects:[v]).some(hasMesh)?keepMesh(v,false):structuredClone(v);
-export function validateProject(p, shareFrozen=false) {
+const hasMesh=(o,depth=0)=>{if(depth>16)throw Error('Project nesting exceeds maximum depth.');return o?.type==='mesh'||(Array.isArray(o?.params?.children)&&o.params.children.some(c=>hasMesh(c,depth+1)));};
+function keepMesh(v,inMesh,depth=0){if(depth>16)throw Error('Project nesting exceeds maximum depth.');if(v===null||typeof v!=='object')return v;if(Array.isArray(v))return inMesh&&v.length>=256&&typeof v[0]==='number'?v:v.map(x=>keepMesh(x,false,depth+1));const o={};for(const k of Object.keys(v))o[k]=keepMesh(v[k],inMesh||k==='mesh',depth+1);return o;}
+export const cloneLean=v=>(Array.isArray(v?.objects)?v.objects:[v]).some(o=>hasMesh(o))?keepMesh(v,false):structuredClone(v);
+export function validateProject(p, shareFrozen=false, depth=0) {
+  if (depth > 16) throw Error('Project nesting exceeds maximum depth.');
   if (!p || p.format!=='tristancad' || (p.version!==2&&p.version!==3) || !Array.isArray(p.objects) || p.objects.length>100) throw Error('This is not a supported AvalonCad project (maximum 100 objects).');
   const out=shareFrozen?cloneSharing(p):cloneLean(p);
   normalizeLayers(out);
@@ -35,7 +36,7 @@ export function validateProject(p, shareFrozen=false) {
   const types=['box','rounded','cylinder','cone','sphere','tube','threadrod','threadtube','polygon','mesh','joined','wedge','pyramid','prefab','torus','triprism','tetrahedron','octahedron','decahedron','dodecahedron','icosahedron','glyph'];
   const ids=new Set();
   for (const o of out.objects) {
-    if (!types.includes(o.type)||typeof o.id!=='string'||ids.has(o.id)) throw Error('Project contains an invalid object.'); ids.add(o.id);
+    if (!types.includes(o.type)||typeof o.id!=='string'||o.id.length>100||ids.has(o.id)) throw Error('Project contains an invalid object.'); ids.add(o.id);
     o.name=String(o.name||o.type).slice(0,60); o.mode=o.mode==='cut'?'cut':'solid'; o.enabled=o.enabled!==false;
     for (const key of ['position','rotation']) if (!Array.isArray(o[key])||o[key].length!==3||o[key].some(v=>!Number.isFinite(v)||Math.abs(v)>10000)) throw Error('Invalid object coordinates.');
     o.params=o.params||{};
@@ -56,8 +57,8 @@ export function validateProject(p, shareFrozen=false) {
     if(o.scale && (!Array.isArray(o.scale)||o.scale.length!==3||o.scale.some(v=>!Number.isFinite(v)||v<.001||v>1000)))throw Error('Invalid object scale.');
     if(o.fillets && (!Array.isArray(o.fillets)||o.fillets.length>100||o.fillets.some(f=>!Number.isFinite(f.radius)||f.radius<0||f.radius>10000||!Array.isArray(f.edges)||f.edges.length>500||f.kind!==undefined&&f.kind!=='chamfer'||f.edges.some(i=>!Number.isInteger(i)||i<0||i>10000))))throw Error('Invalid roundover.');
     if(o.shell!==undefined)validateShell(o); // ADR-0001 F8 (shell-rules.mjs)
-    if(o.type==='joined') {if(!Array.isArray(o.params.children)||o.params.children.length<2)throw Error('A combined solid needs at least two components.');if(!o.params.children.some(c=>c.mode!=='cut'))throw Error('Combined objects need positive material.');validateProject({format:'tristancad',version:2,objects:o.params.children,layers:out.layers,activeLayer:out.activeLayer});}
-    if(o.type==='prefab'){if(!Array.isArray(o.params.children)||!o.params.children.length||o.params.children.length>100||!o.params.children.some(c=>c.enabled!==false&&c.mode!=='cut'))throw Error('A prefab needs 1–100 components with positive material.');if(!Array.isArray(o.params.layers))throw Error('The prefab is missing its internal layers.');validateProject({format:'tristancad',version:2,objects:o.params.children,layers:o.params.layers});}
+    if(o.type==='joined') {if(!Array.isArray(o.params.children)||o.params.children.length<2)throw Error('A combined solid needs at least two components.');if(!o.params.children.some(c=>c.mode!=='cut'))throw Error('Combined objects need positive material.');validateProject({format:'tristancad',version:2,objects:o.params.children,layers:out.layers,activeLayer:out.activeLayer},false,depth+1);}
+    if(o.type==='prefab'){if(!Array.isArray(o.params.children)||!o.params.children.length||o.params.children.length>100||!o.params.children.some(c=>c.enabled!==false&&c.mode!=='cut'))throw Error('A prefab needs 1–100 components with positive material.');if(!Array.isArray(o.params.layers))throw Error('The prefab is missing its internal layers.');validateProject({format:'tristancad',version:2,objects:o.params.children,layers:o.params.layers},false,depth+1);}
     for(const v of Object.values(o.params)) if(typeof v==='number' && (!Number.isFinite(v)||Math.abs(v)>10000)) throw Error('Invalid dimensions.');
     const positiveKeys={wedge:['w','d','h'],pyramid:['w','d','h'],box:['w','d','h'],rounded:['w','d','h','r'],cylinder:['diameter','h'],cone:['diameter','h'],sphere:['diameter'],tube:['diameter','inner','h'],polygon:['h'],torus:['diameter','tube'],triprism:['w','d','h'],tetrahedron:['size'],octahedron:['size'],decahedron:['diameter','h'],dodecahedron:['size'],icosahedron:['size'],glyph:['size','depth']}[o.type]||[];
     if(positiveKeys.some(k=>!(o.params[k]>=0.05))) throw Error('Dimensions must be at least 0.05 mm.');

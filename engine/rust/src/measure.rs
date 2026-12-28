@@ -43,18 +43,31 @@ fn build(ts:&mut [Tri],offset:usize,nodes:&mut [Node],count:&mut usize)->Option<
  let mut lo=[f32::INFINITY;3];let mut hi=[f32::NEG_INFINITY;3];for t in ts.iter(){for p in 0..3{for k in 0..3{lo[k]=lo[k].min(t[p*3+k]);hi[k]=hi[k].max(t[p*3+k]);}}}
  let index=*count;if index>=nodes.len(){return None;}*count+=1;
  nodes[index]=Node{lo,hi,start:offset as u32,end:(offset+ts.len()) as u32,left:u32::MAX,right:u32::MAX};
- if ts.len()>LEAF{let axis=(0..3).max_by(|&i,&j|(hi[i]-lo[i]).total_cmp(&(hi[j]-lo[j]))).unwrap();let mid=ts.len()/2;
+ if ts.len()>LEAF{let axis=(0..3).max_by(|&i,&j|(hi[i]-lo[i]).total_cmp(&(hi[j]-lo[j]))).unwrap_or(0);let mid=ts.len()/2;
   ts.select_nth_unstable_by(mid,|a,b|{let c=|t:&Tri|t[axis]+t[3+axis]+t[6+axis];c(a).total_cmp(&c(b))});
   let (a,b)=ts.split_at_mut(mid);let l=build(a,offset,nodes,count)?;let r=build(b,offset+mid,nodes,count)?;nodes[index].left=l as u32;nodes[index].right=r as u32;}
  Some(index)
 }
 fn bounds(a:&Node,b:&Node)->f64{(0..3).map(|k|((a.lo[k]-b.hi[k]) as f64).max((b.lo[k]-a.hi[k]) as f64).max(0.).powi(2)).sum()}
 fn kids(n:&Node)->Option<(usize,usize)>{if n.left==u32::MAX{None}else{Some((n.left as usize,n.right as usize))}}
-fn visit(a:usize,b:usize,an:&[Node],bn:&[Node],at:&[Tri],bt:&[Tri],best:&mut f64){
+const MAX_DEPTH:usize=64;
+fn visit(a:usize,b:usize,an:&[Node],bn:&[Node],at:&[Tri],bt:&[Tri],best:&mut f64,depth:usize){
+ if depth>MAX_DEPTH||a>=an.len()||b>=bn.len(){*best=f64::NAN;return;}
  let x=&an[a];let y=&bn[b];if bounds(x,y)>=*best{return;}
- let pairs=if let Some((l,r))=kids(x){if kids(y).is_none()||x.end-x.start>=y.end-y.start{Some([(l,b),(r,b)])}else{let (l,r)=kids(y).unwrap();Some([(a,l),(a,r)])}}else{kids(y).map(|(l,r)|[(a,l),(a,r)])};
- if let Some(mut p)=pairs{if bounds(&an[p[0].0],&bn[p[0].1])>bounds(&an[p[1].0],&bn[p[1].1]){p.swap(0,1);}for (i,j) in p{visit(i,j,an,bn,at,bt,best);if *best==0.{return;}}}
- else{for t in &at[x.start as usize..x.end as usize]{let t=wide(t);for u in &bt[y.start as usize..y.end as usize]{*best=best.min(triangles(&t,&wide(u)));if *best==0.{return;}}}}
+ let pairs=if let Some((l,r))=kids(x){
+  if let Some((yl,yr))=kids(y){
+   if x.end.saturating_sub(x.start)>=y.end.saturating_sub(y.start){Some([(l,b),(r,b)])}else{Some([(a,yl),(a,yr)])}
+  }else{Some([(l,b),(r,b)])}
+ }else{kids(y).map(|(l,r)|[(a,l),(a,r)])};
+ if let Some(mut p)=pairs{
+  if p[0].0>=an.len()||p[0].1>=bn.len()||p[1].0>=an.len()||p[1].1>=bn.len(){*best=f64::NAN;return;}
+  if bounds(&an[p[0].0],&bn[p[0].1])>bounds(&an[p[1].0],&bn[p[1].1]){p.swap(0,1);}
+  for (i,j) in p{visit(i,j,an,bn,at,bt,best,depth+1);if *best==0.||best.is_nan(){return;}}
+ }else{
+  let (as0,ae0)=(x.start as usize,x.end as usize);let (bs0,be0)=(y.start as usize,y.end as usize);
+  if as0>ae0||ae0>at.len()||bs0>be0||be0>bt.len(){*best=f64::NAN;return;}
+  for t in &at[as0..ae0]{let t=wide(t);for u in &bt[bs0..be0]{*best=best.min(triangles(&t,&wide(u)));if *best==0.{return;}}}
+ }
 }
 /// Builds the tree over `ts` in place (reorders the slot). Returns the node count, or None for non-finite input or a
 /// node buffer that is too small.
@@ -62,22 +75,29 @@ pub fn build_tree(ts:&mut [Tri],nodes:&mut [Node])->Option<usize>{
  if ts.is_empty()||ts.iter().any(|t|t.iter().any(|v|!v.is_finite())){return None;}let mut count=0;build(ts,0,nodes,&mut count)?;Some(count)
 }
 /// Squared minimum distance between two built slots, never above `best` (pass the running best for pruning).
-pub fn slot_distance(at:&[Tri],an:&[Node],bt:&[Tri],bn:&[Node],best:f64)->f64{let mut best=best;visit(0,0,an,bn,at,bt,&mut best);best}
+pub fn slot_distance(at:&[Tri],an:&[Node],bt:&[Tri],bn:&[Node],best:f64)->f64{if best.is_nan()||an.is_empty()||bn.is_empty(){return f64::NAN;}let mut best=best;visit(0,0,an,bn,at,bt,&mut best,0);best}
+
+#[inline]
+fn fits_isize<T>(len:usize)->bool{len.checked_mul(std::mem::size_of::<T>()).map_or(false,|b|b<=isize::MAX as usize)}
+#[inline]
+fn aligned<T>(ptr:*const T)->bool{(ptr as usize)%std::mem::align_of::<T>()==0}
 
 #[no_mangle]
 pub extern "C" fn measure_node_bytes(n:usize)->usize{node_capacity(n).saturating_mul(NODE_BYTES)}
 /// tris: n·9 f32 (16-byte aligned, from mesh_alloc); nodes: node_bytes bytes. Returns the node count, 0 on error.
 #[no_mangle]
 pub unsafe extern "C" fn measure_build(tris:*mut f32,n:usize,nodes:*mut u8,node_bytes:usize)->u32{
- if tris.is_null()||nodes.is_null()||n==0||n>u32::MAX as usize/2{return 0;}
- let ts=std::slice::from_raw_parts_mut(tris as *mut Tri,n);let ns=std::slice::from_raw_parts_mut(nodes as *mut Node,node_bytes/NODE_BYTES);
+ let node_count=node_bytes/NODE_BYTES;
+ if tris.is_null()||nodes.is_null()||n==0||n>u32::MAX as usize/2||!fits_isize::<Tri>(n)||!fits_isize::<Node>(node_count)||!aligned(tris as *const Tri)||!aligned(nodes as *const Node){return 0;}
+ let ts=std::slice::from_raw_parts_mut(tris as *mut Tri,n);let ns=std::slice::from_raw_parts_mut(nodes as *mut Node,node_count);
  build_tree(ts,ns).map_or(0,|c|c as u32)
 }
 /// Squared distance between two slots built by measure_build; returns min(best, distance²). NaN on bad arguments.
 #[no_mangle]
 pub unsafe extern "C" fn measure_slots(a:*const f32,na:usize,an:*const u8,acount:u32,b:*const f32,nb:usize,bn:*const u8,bcount:u32,best:f64)->f64{
- if a.is_null()||b.is_null()||an.is_null()||bn.is_null()||na==0||nb==0||acount==0||bcount==0{return f64::NAN;}
- slot_distance(std::slice::from_raw_parts(a as *const Tri,na),std::slice::from_raw_parts(an as *const Node,acount as usize),std::slice::from_raw_parts(b as *const Tri,nb),std::slice::from_raw_parts(bn as *const Node,bcount as usize),best)
+ let (ac,bc)=(acount as usize,bcount as usize);
+ if best.is_nan()||a.is_null()||b.is_null()||an.is_null()||bn.is_null()||na==0||nb==0||ac==0||bc==0||!fits_isize::<Tri>(na)||!fits_isize::<Tri>(nb)||!fits_isize::<Node>(ac)||!fits_isize::<Node>(bc)||!aligned(a as *const Tri)||!aligned(b as *const Tri)||!aligned(an as *const Node)||!aligned(bn as *const Node){return f64::NAN;}
+ slot_distance(std::slice::from_raw_parts(a as *const Tri,na),std::slice::from_raw_parts(an as *const Node,ac),std::slice::from_raw_parts(b as *const Tri,nb),std::slice::from_raw_parts(bn as *const Node,bc),best)
 }
 
 #[cfg(test)] mod tests{use super::*;

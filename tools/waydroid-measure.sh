@@ -79,12 +79,12 @@ else
   # otherwise stream through waydroid shell (the NOPASSWD path).
   push(){ local dest=$2 host="$WAYDROID_DATA/media/0/${2#/sdcard/}"
     if [ -d "$(dirname "$host")" ] && "$SUDO" -n install -m 0664 "$1" "$host" 2>/dev/null; then
-      dev "chown \$(stat -c %u:%g $(dirname "$dest")) '$dest' 2>/dev/null; true"
+      wshell sh -c 'chown "$(stat -c %u:%g "$(dirname "$1")")" "$1" 2>/dev/null; true' _ "$dest"
     else
       # shellcheck disable=SC2002  # intentional: pipe so lxc does not chown/hold the host file fd
-      cat "$1" | wshell sh -c "cat > '$dest'"
+      cat "$1" | wshell sh -c 'cat > "$1"' _ "$dest"
     fi
-    dev "ls -l '$dest'"; }
+    wshell sh -c 'ls -l "$1"' _ "$dest"; }
   # logcat runs inside the container; its pid is kept there so only this logcat is stopped.
   # stdout is piped through cat so OUT stays user-owned.
   logcat_start(){ dev "logcat -c"; wshell sh -c 'echo $$ > /data/local/tmp/avalon-logcat.pid; exec logcat -v time -s AvalonExport:I' | cat > "$OUT" & LOGCAT=$!; }
@@ -108,7 +108,7 @@ ensure_apk(){
     do_install
     return 0
   fi
-  inst_sha=$(dev "sha256sum '$path'" 2>/dev/null | awk '{print $1}' | tr -d '\r' || true)
+  inst_sha=$(wshell sh -c 'sha256sum "$1"' _ "$path" 2>/dev/null | awk '{print $1}' | tr -d '\r' || true)
   if [ -n "$inst_sha" ] && [ "$inst_sha" = "$HOST_SHA" ]; then
     echo "APK already installed (sha256 match), skipping reinstall"
     return 0

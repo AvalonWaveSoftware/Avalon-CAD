@@ -143,8 +143,10 @@ pub unsafe extern "C" fn prepare_mesh(
 ) -> i32 {
     if nt == 0 { return 0; }
     if positions.is_null() || normals.is_null() { return 1; }
-    let out=slice::from_raw_parts_mut(positions,nt*3);
-    let normal_out=slice::from_raw_parts_mut(normals,nt*3);
+    let out_len = match nt.checked_mul(3) { Some(n) if n.checked_mul(std::mem::size_of::<f32>()).map_or(false, |b| b <= isize::MAX as usize) => n, _ => return 2 };
+    if (positions as usize) % std::mem::align_of::<f32>() != 0 || (normals as usize) % std::mem::align_of::<f32>() != 0 { return 2; }
+    let out=slice::from_raw_parts_mut(positions,out_len);
+    let normal_out=slice::from_raw_parts_mut(normals,out_len);
     prepare_corners(vp,nv,tp,nt,flags,nf,groups,ng,|corner,p,n,_,_|{
         let at=corner*3;out[at..at+3].copy_from_slice(p);normal_out[at..at+3].copy_from_slice(&n);
     })
@@ -215,11 +217,15 @@ pub unsafe extern "C" fn encode_stl(
 ) -> i32 {
     if nt==0 {return 3;}
     if vp.is_null() || tp.is_null() || output.is_null() {return 1;}
+    if nv.checked_mul(std::mem::size_of::<f32>()).map_or(true,|b|b>isize::MAX as usize) || nt.checked_mul(std::mem::size_of::<u32>()).map_or(true,|b|b>isize::MAX as usize) {return 2;}
+    if (vp as usize)%std::mem::align_of::<f32>()!=0 || (tp as usize)%std::mem::align_of::<u32>()!=0 {return 2;}
+    let tri_count=nt/3;
+    let expected=tri_count.checked_mul(50).and_then(|x|x.checked_add(84));
     let v=slice::from_raw_parts(vp,nv);let t=slice::from_raw_parts(tp,nt);
-    if !valid(v,t) || output_len!=84+nt/3*50 {return 2;}
+    if !valid(v,t) || tri_count>u32::MAX as usize || Some(output_len)!=expected || output_len>isize::MAX as usize {return 2;}
     let out=slice::from_raw_parts_mut(output,output_len);out.fill(0);
     let label=b"AvalonCad | millimeters | binary STL";out[..label.len()].copy_from_slice(label);
-    out[80..84].copy_from_slice(&(nt as u32/3).to_le_bytes());
+    out[80..84].copy_from_slice(&(tri_count as u32).to_le_bytes());
     let min_z=if ground!=0 {v.chunks_exact(3).map(|p|p[2] as f64).fold(f64::INFINITY,f64::min)}else{0.0};
     for (i,f) in t.chunks_exact(3).enumerate() {
         let a=point(v,f[0]);let b=point(v,f[1]);let c=point(v,f[2]);
@@ -279,12 +285,16 @@ pub unsafe extern "C" fn encode_3mf_part(vp: *const f32, nv: usize, tp: *const u
     if result.is_null() {return 1;}
     let result=slice::from_raw_parts_mut(result,4);result.fill(0);
     if (nv>0 && vp.is_null()) || (nt>0 && tp.is_null()) {return 1;}
+    if (nv>0 && (nv.checked_mul(std::mem::size_of::<f32>()).map_or(true,|b|b>isize::MAX as usize) || (vp as usize)%std::mem::align_of::<f32>()!=0))
+        || (nt>0 && (nt.checked_mul(std::mem::size_of::<u32>()).map_or(true,|b|b>isize::MAX as usize) || (tp as usize)%std::mem::align_of::<u32>()!=0)) {return 2;}
     let (k,n)=(k as usize,parts as usize);
     if (n!=1 && n!=three_mf::PARTS) || k>=n || level>10 || nv%3!=0 || nt%3!=0 || (n>1 && ((k<4 && nt>0) || (k>=4 && nv>0))) || !min_z.is_finite() {return 2;}
     let v=if nv>0 {slice::from_raw_parts(vp,nv)} else {&[]};let t=if nt>0 {slice::from_raw_parts(tp,nt)} else {&[]};
     if v.iter().any(|x|!x.is_finite()) {return 2;}
-    let mut out=Vec::with_capacity(nv*8+nt*4+64);
-    match three_mf::deflate_part(&mut out,v,t,min_z,k,n,level as u8,usize::MAX,0) {
+    const MAX_3MF_PART_BYTES: usize = 64 * 1024 * 1024;
+    let cap = nv.checked_mul(8).and_then(|a| nt.checked_mul(4).and_then(|b| a.checked_add(b))).and_then(|c| c.checked_add(64));
+    let mut out=Vec::with_capacity(cap.unwrap_or(MAX_3MF_PART_BYTES).min(MAX_3MF_PART_BYTES));
+    match three_mf::deflate_part(&mut out,v,t,min_z,k,n,level as u8,MAX_3MF_PART_BYTES,0) {
         Ok((crc,size)) => {
             if size>u32::MAX as u64 {return three_mf::TOO_LARGE;}
             let bytes=std::mem::ManuallyDrop::new(out.into_boxed_slice());

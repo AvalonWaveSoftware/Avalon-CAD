@@ -15,7 +15,7 @@ const ORIGIN = `${SCHEME}://${HOST}`;
 const ENTRY = ORIGIN + '/index.html';
 const isMac = process.platform === 'darwin';
 function webRoot() {
-  if (process.env.AVALON_WEB_DIR) return path.resolve(process.env.AVALON_WEB_DIR);
+  if (!app.isPackaged && process.env.AVALON_WEB_DIR) return path.resolve(process.env.AVALON_WEB_DIR);
   const candidates = [];
   if (app.isPackaged) candidates.push(path.join(process.resourcesPath, 'web'));
   candidates.push(path.join(__dirname, 'build', 'web'), path.join(__dirname, 'web'));
@@ -29,7 +29,7 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm', '.zip': 'application/zip',
   '.svg': 'image/svg+xml', '.png': 'image/png'
 };
-const smokeArg = process.argv.find(a => a.startsWith('--smoke-test'));
+const smokeArg = !app.isPackaged ? process.argv.find(a => a.startsWith('--smoke-test')) : undefined;
 const smokeShot = smokeArg && smokeArg.includes('=') ? smokeArg.split('=').slice(1).join('=') : null;
 let window = null, loaded = false, dialogBusy = false, importing = false;
 const pendingFiles = [];
@@ -178,12 +178,17 @@ else {
           if (streamed) { const stat = await fs.stat(target); body = Readable.toWeb(fsSync.createReadStream(target)); extra = {'content-length': String(stat.size), 'last-modified': stat.mtime.toUTCString(), 'date': new Date().toUTCString()}; }
           else body = await fs.readFile(target);
         }
+        const isWorkerScript = ['worker.js', 'worker-sidecar.js'].includes(path.basename(target));
+        const csp = isWorkerScript
+          ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+          : "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
         return new Response(body, {status: 200, headers: {
           'Content-Type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream',
           'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-store', ...extra,
           // Cross-origin isolation (crossOriginIsolated / SharedArrayBuffer); every resource is same-origin.
           'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
-          'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff'}});
+          'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': csp}});
       } catch { return new Response('Not found', {status: 404}); }
     });
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -206,8 +211,8 @@ else {
         return {canceled: false, name: path.basename(selected.filePath), timing: {dialogMs: Math.round(writeAt - dialogAt), writeMs: Math.round(Date.now() - writeAt)}};
       } finally { dialogBusy = false; }
     });
-    // ADR-0001 (C): Undo-history spill files (temp dir, swept now and removed on quit).
-    const spill = spillStore(path.join(app.getPath('temp'), 'AvalonCAD-history'));
+    // ADR-0001 (C): Undo-history spill files (private per-user dir under userData, swept now and removed on quit).
+    const spill = spillStore(path.join(app.getPath('userData'), 'history-spill'));
     spill.clearSync();
     app.on('will-quit', () => { try { spill.clearSync(); } catch {} });
     ipcMain.handle('avalon-spill', async (event, value) => {

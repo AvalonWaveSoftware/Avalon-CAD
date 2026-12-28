@@ -76,7 +76,8 @@ python3 - "$AVALON_TEST_BUILD" <<'PYHOOK'
 import pathlib,re,sys
 source=pathlib.Path('app/src/com/avalonwavesoftware/cad/MainActivity.java').read_text()
 if sys.argv[1] != '1':
- source=re.sub(r'        // BEGIN TEST_RENDERER_CRASH_HOOK.*?        // END TEST_RENDERER_CRASH_HOOK', '', source, flags=re.S)
+ source,count=re.subn(r'        // BEGIN TEST_RENDERER_CRASH_HOOK.*?        // END TEST_RENDERER_CRASH_HOOK', '', source, flags=re.S)
+ assert count == 1, f'Expected 1 TEST_RENDERER_CRASH_HOOK block, found {count}'
 pathlib.Path('build/java/MainActivity.java').write_text(source)
 PYHOOK
 java com.sun.tools.javac.Main -source 8 -target 8 -classpath "$PLATFORM" -d build/classes build/java/MainActivity.java
@@ -110,7 +111,7 @@ if [ "$IS_PROD_KEY" = 1 ] && [ ! -f tools/signing.p12 ]; then
   echo "ERROR: tools/signing.p12 is missing. Restore the existing signing key; refusing to generate a new one." >&2
   exit 1
  fi
- keytool -genkeypair -keystore tools/signing.p12 -storetype PKCS12 -alias tristancad -keyalg RSA -keysize 3072 -validity 10000 -storepass "$AVALONCAD_KEYSTORE_PASS" -keypass "$AVALONCAD_KEYSTORE_PASS" -dname 'CN=Tristan CAD, O=Personal Software, C=US' >/dev/null 2>&1
+ keytool -genkeypair -keystore tools/signing.p12 -storetype PKCS12 -alias tristancad -keyalg RSA -keysize 3072 -validity 10000 -storepass:env AVALONCAD_KEYSTORE_PASS -keypass:env AVALONCAD_KEYSTORE_PASS -dname 'CN=Tristan CAD, O=Personal Software, C=US' >/dev/null 2>&1
 fi
 "$BT/apksigner" sign "${SIGN_ARGS[@]}" --out build/signed.apk build/aligned.apk
 "$BT/apksigner" verify --verbose build/signed.apk

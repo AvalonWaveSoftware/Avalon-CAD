@@ -4,7 +4,7 @@ import {OCCT_JOB_BUDGET_MS} from './perf-flags.mjs';
 globalThis.__avalonAndroidWorker=self.name!=='occt';
 let handler=null,port=null,generation=0,client=null,warmAsked=false,warmed=false;const queued=[];
 const send=self.postMessage.bind(self);
-function receive(event){const data=event.data;
+function receive(event){const data=event?.data;if(!data||typeof data!=='object'){if(handler)handler(event);else queued.push(event);return;}
  if(data.type==='occtPort'){
   port=data.port;generation=data.generation;
   if(self.name==='occt'){
