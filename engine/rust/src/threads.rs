@@ -108,6 +108,6 @@ pub unsafe extern "C" fn thread_mesh(p:*const f64,info:*mut u32,v:*mut f32,nv:us
 #[cfg(test)]
 mod tests {
  use super::*;
- #[test]fn profile_pitch_and_clearance(){let p=[0.0,8.0,1.25,30.0,0.0,0.0,1.0,0.0,0.005];let phase=p[7].rem_euclid(p[2]);assert!((radius(0.0,0.0,phase,&p)-4.0).abs()<1e-12);assert!((radius(1.25,0.0,phase,&p)-4.0).abs()<1e-12);assert!((radius(0.625,0.0,phase,&p)-(4.0-1.25*3.0f64.sqrt()*17.0/48.0)).abs()<1e-12);let mut f=p;f[0]=1.0;f[4]=14.0;f[5]=0.15;let fphase=f[7].rem_euclid(f[2]);for i in 0..1000{let z=i as f64/100.0;assert!(radius(z,0.0,fphase,&f)>=radius(z,0.0,phase,&p)+0.15-1e-12);}}
+ #[test]fn profile_pitch_and_clearance(){let p:[f64;9]=[0.0,8.0,1.25,30.0,0.0,0.0,1.0,0.0,0.005];let phase=p[7].rem_euclid(p[2]);assert!((radius(0.0,0.0,phase,&p)-4.0).abs()<1e-12);assert!((radius(1.25,0.0,phase,&p)-4.0).abs()<1e-12);assert!((radius(0.625,0.0,phase,&p)-(4.0-1.25*3.0f64.sqrt()*17.0/48.0)).abs()<1e-12);let mut f=p;f[0]=1.0;f[4]=14.0;f[5]=0.15;let fphase=f[7].rem_euclid(f[2]);for i in 0..1000{let z=i as f64/100.0;assert!(radius(z,0.0,fphase,&f)>=radius(z,0.0,phase,&p)+0.15-1e-12);}}
  #[test]fn closed_oriented_thread_mesh(){use std::collections::HashMap;for kind in [0.0,1.0]{for hand in [-1.0,1.0]{let m=build(&[kind,8.0,1.25,7.3,14.0,0.1,hand,0.31,0.03]).unwrap();let mut edges=HashMap::new();for tri in m.triangles.chunks_exact(3){for (a,b) in [(tri[0],tri[1]),(tri[1],tri[2]),(tri[2],tri[0])]{*edges.entry((a.min(b),a.max(b))).or_insert(0i32)+=if a<b{1}else{-1};}}assert!(edges.values().all(|v|*v==0));}}}
 }
