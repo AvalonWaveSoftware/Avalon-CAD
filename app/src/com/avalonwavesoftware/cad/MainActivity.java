@@ -105,22 +105,29 @@ public class MainActivity extends Activity {
         // END TEST_RENDERER_CRASH_HOOK
         // ADR-0001 F2a option B (debug, no UI): one logcat line per export, tag AvalonExport; the page logs its
         // [Avalon export] line here too so QA can read both with `adb logcat -s AvalonExport`.
-        @JavascriptInterface public void log(String line){if(line!=null)Log.i("AvalonExport",line.length()>4000?line.substring(0,4000):line);}
-        @JavascriptInterface public synchronized void beginFile(String name,String mime){
-            stageAt=SystemClock.elapsedRealtime();
-            exportError=false;
-            if(awaitingSave){exportError=true;notice("Finish saving the previous file first.",true);return;}
-            try{closeStage();stagingFile=File.createTempFile("cad-export-",".tmp",getCacheDir());stagingStream=new FileOutputStream(stagingFile);outputName=name.replaceAll("[^a-zA-Z0-9._-]","_");outputMime=("model/stl".equals(mime)||"model/3mf".equals(mime)?mime:"application/json");}catch(IOException e){exportError=true;notice("Could not prepare the export.",true);}
+        @JavascriptInterface public void log(String line){if(line!=null){String safe=line.replace('\r',' ').replace('\n',' ');Log.i("AvalonExport",safe.length()>4000?safe.substring(0,4000):safe);}}
+        @JavascriptInterface public void beginFile(String name,String mime){
+            synchronized(MainActivity.this){
+                stageAt=SystemClock.elapsedRealtime();
+                exportError=false;
+                if(awaitingSave){exportError=true;notice("Finish saving the previous file first.",true);return;}
+                try{closeStage();stagingFile=File.createTempFile("cad-export-",".tmp",getCacheDir());stagingStream=new FileOutputStream(stagingFile);String raw=(name==null||name.isEmpty())?"model":name;String safe=raw.replaceAll("[^a-zA-Z0-9._-]","_");outputName=safe.length()>160?safe.substring(0,160):safe;outputMime=("model/stl".equals(mime)||"model/3mf".equals(mime)?mime:"application/json");}catch(IOException e){exportError=true;notice("Could not prepare the export.",true);}
+            }
         }
-        @JavascriptInterface public synchronized void appendFile(String data){
-            if(exportError||stagingStream==null)return;
-            try{if(stagingFile.length()>MAX_FILE)throw new IOException("Too large");stagingStream.write(Base64.decode(data,Base64.DEFAULT));}catch(Exception e){exportError=true;notice("Export exceeded available storage or the 50 MB limit.",true);closeStage();}
+        @JavascriptInterface public void appendFile(String data){
+            synchronized(MainActivity.this){
+                if(exportError||stagingStream==null||data==null)return;
+                try{if(data.length()>((MAX_FILE/3)+4)*4)throw new IOException("Too large");byte[] decoded=Base64.decode(data,Base64.DEFAULT);if(stagingFile.length()+decoded.length>MAX_FILE)throw new IOException("Too large");stagingStream.write(decoded);}catch(Exception e){exportError=true;notice("Export exceeded available storage or the 50 MB limit.",true);closeStage();}
+            }
         }
-        @JavascriptInterface public synchronized void finishFile(){
-            if(exportError||stagingStream==null)return;
-            try{stagingStream.close();stagingStream=null;}catch(IOException e){notice("Could not finish export.",true);closeStage();return;}
-            awaitingSave=true;
-            runOnUiThread(()->{pickerAt=SystemClock.elapsedRealtime();try{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(outputMime);i.putExtra(Intent.EXTRA_TITLE,outputName);startActivityForResult(i,SAVE);}catch(Exception e){awaitingSave=false;notice("The Android file picker could not open.",true);closeStage();}});
+        @JavascriptInterface public void finishFile(){
+            final String name,mime;
+            synchronized(MainActivity.this){
+                if(exportError||stagingStream==null)return;
+                try{stagingStream.close();stagingStream=null;}catch(IOException e){notice("Could not finish export.",true);closeStage();return;}
+                awaitingSave=true;name=outputName;mime=outputMime;
+            }
+            runOnUiThread(()->{pickerAt=SystemClock.elapsedRealtime();try{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(mime);i.putExtra(Intent.EXTRA_TITLE,name);startActivityForResult(i,SAVE);}catch(Exception e){synchronized(MainActivity.this){awaitingSave=false;closeStage();}notice("The Android file picker could not open.",true);}});
         }
         @JavascriptInterface public void openFile(){runOnUiThread(()->{try{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,OPEN);}catch(Exception e){notice("The Android file picker could not open.",true);}});}
     }
@@ -130,13 +137,17 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==SAVE){
-            if(!awaitingSave||stagingFile==null)return;
+            final File source;final long size;
+            synchronized(MainActivity.this){
+                if(!awaitingSave||stagingFile==null)return;
+                if(result!=RESULT_OK||data==null||data.getData()==null){awaitingSave=false;closeStage();saved("{\"canceled\":true}");notice("Save canceled. Your model is still open.",false);return;}
+                source=stagingFile;size=source.length();
+            }
             final long confirmAt=SystemClock.elapsedRealtime(),stageMs=pickerAt-stageAt,pickerMs=confirmAt-pickerAt;
-            if(result!=RESULT_OK||data==null||data.getData()==null){awaitingSave=false;closeStage();saved("{\"canceled\":true}");notice("Save canceled. Your model is still open.",false);return;}
-            final Uri uri=data.getData();final File source=stagingFile;final long size=source.length();
+            final Uri uri=data.getData();
             files.execute(()->{try(InputStream in=new FileInputStream(source);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();byte[] buf=new byte[32768];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);out.flush();out.close();
                 saved("{\"stageMs\":"+stageMs+",\"pickerMs\":"+pickerMs+",\"writeMs\":"+(SystemClock.elapsedRealtime()-confirmAt)+",\"bytes\":"+size+"}");notice("File saved. You can open it from My Files.",false);}
-              catch(Exception e){saved("{\"error\":true}");notice("Could not save the file. Try another folder.",true);}finally{closeStage();awaitingSave=false;}});
+              catch(Exception e){saved("{\"error\":true}");notice("Could not save the file. Try another folder.",true);}finally{synchronized(MainActivity.this){closeStage();awaitingSave=false;}}});
         }else if(request==OPEN&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             final Uri uri=data.getData();
             files.execute(()->{try{String name="model.stl";try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
@@ -147,7 +158,7 @@ public class MainActivity extends Activity {
     // limits-3.0 rev6 (Waydroid QA D1/D2): encoded one slice at a time (24,576 bytes = 32,768 base64 characters, so no padding
     // before the last slice) instead of as one 70 MB String; the file name is kept as picked and the page decides STL or 3MF from the bytes.
     private void sendImport(byte[] bytes,int at){if(at>=bytes.length){web.evaluateJavascript("window.nativeImportEnd()",null);return;}int end=Math.min(at+24576,bytes.length);web.evaluateJavascript("window.nativeImportChunk("+JSONObject.quote(Base64.encodeToString(bytes,at,end-at,Base64.NO_WRAP))+")",ignored->sendImport(bytes,end));}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(stagingFile!=null){state.putString("pending",stagingFile.getName());state.putString("name",outputName);state.putString("mime",outputMime);state.putBoolean("awaiting",awaitingSave);}}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);synchronized(MainActivity.this){if(stagingFile!=null){state.putString("pending",stagingFile.getName());state.putString("name",outputName);state.putString("mime",outputMime);state.putBoolean("awaiting",awaitingSave);}}}
     @Override public void onBackPressed(){web.evaluateJavascript("window.handleBack?window.handleBack():false",result->{if(!"true".equals(result))super.onBackPressed();});}
     @Override protected void onPause(){super.onPause();web.onPause();}
     @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}

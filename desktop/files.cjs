@@ -22,8 +22,17 @@ async function readModel(file) {
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > MAX_BYTES) throw Error('Import is limited to regular files up to 50 MB.');
-    const bytes = await handle.readFile();
-    if (bytes.byteLength > MAX_BYTES) throw Error('Import is limited to 50 MB.');
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    while (true) {
+      const {bytesRead} = await handle.read(buf, 0, Math.min(buf.length, MAX_BYTES + 1 - total), null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_BYTES) throw Error('Import is limited to 50 MB.');
+      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+    }
+    const bytes = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
     return {name: path.basename(file), bytes: new Uint8Array(bytes)};
   } finally { await handle.close(); }
 }
@@ -46,7 +55,7 @@ function spillStore(dir) {
     dir,
     async put(id, bytes) {
       if (!ArrayBuffer.isView(bytes) || bytes.byteLength > SPILL_MAX) throw Error('Invalid spill data.');
-      await fs.mkdir(dir, {recursive: true});
+      await fs.mkdir(dir, {recursive: true, mode: 0o700});
       const target = file(id), temporary = target + '.' + randomUUID() + '.tmp';
       try { await fs.writeFile(temporary, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {flag: 'wx'}); await fs.rename(temporary, target); }
       finally { await fs.unlink(temporary).catch(() => {}); }
