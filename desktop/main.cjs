@@ -178,13 +178,17 @@ else {
           if (streamed) { const stat = await fs.stat(target); body = Readable.toWeb(fsSync.createReadStream(target)); extra = {'content-length': String(stat.size), 'last-modified': stat.mtime.toUTCString(), 'date': new Date().toUTCString()}; }
           else body = await fs.readFile(target);
         }
+        const isWorkerScript = ['worker.js', 'worker-sidecar.js'].includes(path.basename(target));
+        const csp = isWorkerScript
+          ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+          : "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
         return new Response(body, {status: 200, headers: {
           'Content-Type': MIME[path.extname(target).toLowerCase()] || 'application/octet-stream',
           'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-store', ...extra,
           // Cross-origin isolation (crossOriginIsolated / SharedArrayBuffer); every resource is same-origin.
           'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
           'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"}});
+          'Content-Security-Policy': csp}});
       } catch { return new Response('Not found', {status: 404}); }
     });
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
